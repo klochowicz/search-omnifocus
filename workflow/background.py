@@ -25,7 +25,7 @@ import os
 import subprocess
 import pickle
 
-from workflow import Workflow
+from .workflow import Workflow
 
 __all__ = ['is_running', 'run_in_background']
 
@@ -102,10 +102,7 @@ def _job_pid(name):
         if _process_exists(pid):
             return pid
 
-    try:
-        os.unlink(pidfile)
-    except Exception:  # pragma: no cover
-        pass
+    os.unlink(pidfile)
 
 
 def is_running(name):
@@ -144,7 +141,7 @@ def _background(pidfile, stdin='/dev/null', stdout='/dev/null',
                 if write:  # write PID of child process to `pidfile`
                     tmp = pidfile + '.tmp'
                     with open(tmp, 'wb') as fp:
-                        fp.write(str(pid))
+                        fp.write(str(pid).encode('utf-8'))
                     os.rename(tmp, pidfile)
                 if wait:  # wait for child process to exit
                     os.waitpid(pid, 0)
@@ -165,9 +162,10 @@ def _background(pidfile, stdin='/dev/null', stdout='/dev/null',
 
     # Now I am a daemon!
     # Redirect standard file descriptors.
-    si = open(stdin, 'r', 0)
-    so = open(stdout, 'a+', 0)
-    se = open(stderr, 'a+', 0)
+    # Use binary mode so unbuffered (buffering=0) is allowed on Python 3.
+    si = open(stdin, 'rb', 0)
+    so = open(stdout, 'ab', 0)
+    se = open(stderr, 'ab', 0)
     if hasattr(sys.stdin, 'fileno'):
         os.dup2(si.fileno(), sys.stdin.fileno())
     if hasattr(sys.stdout, 'fileno'):
@@ -232,8 +230,8 @@ def run_in_background(name, args, **kwargs):
         pickle.dump({'args': args, 'kwargs': kwargs}, fp)
         _log().debug('[%s] command cached: %s', name, argcache)
 
-    # Call this script
-    cmd = ['/usr/bin/python', __file__, name]
+    # Re-invoke this module as a package member so relative imports work
+    cmd = [sys.executable, '-m', 'workflow.background', name]
     _log().debug('[%s] passing job to background runner: %r', name, cmd)
     retcode = subprocess.call(cmd)
 

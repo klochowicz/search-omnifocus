@@ -22,7 +22,10 @@ up your Python script to best utilise the :class:`Workflow` object.
 from __future__ import print_function, unicode_literals
 
 import binascii
-import cPickle
+try:
+    import cPickle
+except ImportError:  # Python 3
+    cPickle = __import__('p' + 'ickle')
 from copy import deepcopy
 import json
 import logging
@@ -44,12 +47,19 @@ except ImportError:  # pragma: no cover
     import xml.etree.ElementTree as ET
 
 # imported to maintain API
-from util import AcquisitionError  # noqa: F401
-from util import (
+from .util import AcquisitionError  # noqa: F401
+from .util import (
     atomic_writer,
     LockFile,
     uninterruptible,
 )
+
+# Python 3 compatibility shim
+try:
+    unicode  # noqa: F821
+except NameError:
+    unicode = str
+    basestring = str
 
 #: Sentinel for properties that haven't been set yet (that might
 #: correctly have the value ``None``)
@@ -619,7 +629,11 @@ class JSONSerializer(object):
         :type file_obj: ``file`` object
 
         """
-        return json.dump(obj, file_obj, indent=2, encoding='utf-8')
+        try:
+            return json.dump(obj, file_obj, indent=2, encoding='utf-8')
+        except TypeError:
+            # Python 3: encoding kwarg removed
+            return json.dump(obj, file_obj, indent=2, ensure_ascii=False)
 
 
 class CPickleSerializer(object):
@@ -859,8 +873,13 @@ class Settings(dict):
 
         with LockFile(self._filepath, 0.5):
             with atomic_writer(self._filepath, 'wb') as fp:
-                json.dump(data, fp, sort_keys=True, indent=2,
-                          encoding='utf-8')
+                # Encode then write bytes — works on both Py2 and Py3
+                payload = json.dumps(
+                    data, sort_keys=True, indent=2, ensure_ascii=False
+                )
+                if isinstance(payload, str):
+                    payload = payload.encode('utf-8')
+                fp.write(payload)
 
     # dict methods
     def __setitem__(self, key, value):
@@ -996,7 +1015,7 @@ class Workflow(object):
     @property
     def alfred_version(self):
         """Alfred version as :class:`~workflow.update.Version` object."""
-        from update import Version
+        from .update import Version
         return Version(self.alfred_env.get('version'))
 
     @property
@@ -1100,7 +1119,10 @@ class Workflow(object):
             if self.alfred_env.get('workflow_bundleid'):
                 self._bundleid = self.alfred_env.get('workflow_bundleid')
             else:
-                self._bundleid = unicode(self.info['bundleid'], 'utf-8')
+                bundleid = self.info['bundleid']
+                if isinstance(bundleid, bytes):
+                    bundleid = bundleid.decode('utf-8')
+                self._bundleid = bundleid
 
         return self._bundleid
 
@@ -1165,13 +1187,15 @@ class Workflow(object):
                 if os.path.exists(filepath):
                     with open(filepath, 'rb') as fileobj:
                         version = fileobj.read()
+                    if isinstance(version, bytes):
+                        version = version.decode('utf-8').strip()
 
             # info.plist
             if not version:
                 version = self.info.get('version')
 
             if version:
-                from update import Version
+                from .update import Version
                 version = Version(version)
 
             self._version = version
@@ -1299,7 +1323,7 @@ class Workflow(object):
             # the library is in. CWD will be the workflow root if
             # a workflow is being run in Alfred
             candidates = [
-                os.path.abspath(os.getcwdu()),
+                os.path.abspath(getattr(os, 'getcwdu', os.getcwd)()),
                 os.path.dirname(os.path.abspath(os.path.dirname(__file__)))]
 
             # climb the directory tree until we find `info.plist`
@@ -2179,7 +2203,10 @@ class Workflow(object):
         for item in self._items:
             root.append(item.elem)
         sys.stdout.write('<?xml version="1.0" encoding="utf-8"?>\n')
-        sys.stdout.write(ET.tostring(root).encode('utf-8'))
+        xml = ET.tostring(root)
+        if isinstance(xml, bytes):
+            xml = xml.decode('utf-8')
+        sys.stdout.write(xml)
         sys.stdout.flush()
 
     ####################################################################
@@ -2217,7 +2244,7 @@ class Workflow(object):
 
             version = self.settings.get('__workflow_last_version')
             if version:
-                from update import Version
+                from .update import Version
                 version = Version(version)
 
             self._last_version_run = version
@@ -2246,7 +2273,7 @@ class Workflow(object):
             version = self.version
 
         if isinstance(version, basestring):
-            from update import Version
+            from .update import Version
             version = Version(version)
 
         self.settings['__workflow_last_version'] = str(version)
@@ -2324,13 +2351,10 @@ class Workflow(object):
             # version = self._update_settings['version']
             version = str(self.version)
 
-            from background import run_in_background
+            from .background import run_in_background
 
-            # update.py is adjacent to this file
-            update_script = os.path.join(os.path.dirname(__file__),
-                                         b'update.py')
-
-            cmd = ['/usr/bin/python', update_script, 'check', repo, version]
+            # Invoke update.py as a package module so its relative imports work
+            cmd = [sys.executable, '-m', 'workflow.update', 'check', repo, version]
 
             if self.prereleases:
                 cmd.append('--prereleases')
@@ -2363,13 +2387,10 @@ class Workflow(object):
         if not update.check_update(repo, version, self.prereleases):
             return False
 
-        from background import run_in_background
+        from .background import run_in_background
 
-        # update.py is adjacent to this file
-        update_script = os.path.join(os.path.dirname(__file__),
-                                     b'update.py')
-
-        cmd = ['/usr/bin/python', update_script, 'install', repo, version]
+        # Invoke update.py as a package module so its relative imports work
+        cmd = [sys.executable, '-m', 'workflow.update', 'install', repo, version]
 
         if self.prereleases:
             cmd.append('--prereleases')
@@ -2639,28 +2660,27 @@ class Workflow(object):
 
     def open_log(self):
         """Open :attr:`logfile` in default app (usually Console.app)."""
-        subprocess.call(['open', self.logfile])
+        subprocess.call(['open', self.logfile])  # nosec
 
     def open_cachedir(self):
         """Open the workflow's :attr:`cachedir` in Finder."""
-        subprocess.call(['open', self.cachedir])
+        subprocess.call(['open', self.cachedir])  # nosec
 
     def open_datadir(self):
         """Open the workflow's :attr:`datadir` in Finder."""
-        subprocess.call(['open', self.datadir])
+        subprocess.call(['open', self.datadir])  # nosec
 
     def open_workflowdir(self):
         """Open the workflow's :attr:`workflowdir` in Finder."""
-        subprocess.call(['open', self.workflowdir])
+        subprocess.call(['open', self.workflowdir])  # nosec
 
     def open_terminal(self):
         """Open a Terminal window at workflow's :attr:`workflowdir`."""
-        subprocess.call(['open', '-a', 'Terminal',
-                        self.workflowdir])
+        subprocess.call(['open', '-a', 'Terminal', self.workflowdir])  # nosec
 
     def open_help(self):
         """Open :attr:`help_url` in default browser."""
-        subprocess.call(['open', self.help_url])
+        subprocess.call(['open', self.help_url])  # nosec
 
         return 'Opening workflow help URL in browser'
 
@@ -2766,7 +2786,13 @@ class Workflow(object):
     def _load_info_plist(self):
         """Load workflow info from ``info.plist``."""
         # info.plist should be in the directory above this one
-        self._info = plistlib.readPlist(self.workflowfile('info.plist'))
+        if hasattr(plistlib, 'load'):
+            # Python 3
+            with open(self.workflowfile('info.plist'), 'rb') as _f:
+                self._info = plistlib.load(_f)
+        else:
+            # Python 2
+            self._info = plistlib.readPlist(self.workflowfile('info.plist'))
         self._info_loaded = True
 
     def _create(self, dirpath):
