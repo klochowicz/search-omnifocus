@@ -25,7 +25,7 @@ LOCATION_SCRIPT = 'tell application "Finder" to get (POSIX path of (path to appl
 
 def list_perspectives():
     results = run_script(PERSPECTIVE_SEARCH_SCRIPT)
-    results = [result.rstrip("\n").decode('utf-8', 'ignore') for result in results if result != "missing value"]
+    results = [result.rstrip("\n") for result in results if result != "missing value"]
 
     return DEFAULT_OF3_PERSPECTIVES + results
 
@@ -43,7 +43,9 @@ def find_install_location():
 
 def run_script(query):
     # thanks Dr Drang: http://www.leancrew.com/all-this/2013/03/combining-python-and-applescript/
-    osa = subprocess.Popen(['osascript', '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    # universal_newlines=True gives us str in/out under both Py2 and Py3
+    osa = subprocess.Popen(['osascript', '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                           universal_newlines=True)
     return osa.communicate(query)[0].split(', ')
 
 

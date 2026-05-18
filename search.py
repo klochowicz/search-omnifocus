@@ -15,15 +15,22 @@ import omnifocus
 VERSION_KEY = 'of_version'
 DB_KEY = 'db_path'
 ICON_ROOT = 'icon_path'
+OF4_DB_LOCATION = "/Library/Group Containers/34YW5XSRB7.com.omnigroup.OmniFocus/com.omnigroup.OmniFocus4/" \
+                  "com.omnigroup.OmniFocusModel/OmniFocusDatabase.db"
 OF3_DB_LOCATION = "/Library/Group Containers/34YW5XSRB7.com.omnigroup.OmniFocus/com.omnigroup.OmniFocus3/" \
                   "com.omnigroup.OmniFocusModel/OmniFocusDatabase.db"
 OF3_MAS_DB_LOCATION = OF3_DB_LOCATION.replace('.OmniFocus3', '.OmniFocus3.MacAppStore')
 
 OF_ICON_ROOT = '/Applications/OmniFocus.app/Contents/Resources'
 
-# Update workflow from GitHub repo
+# Auto-update disabled in this Py3 revival fork.
+# The original workflow's auto-update relies on the bundled `web.py`, which
+# uses Python 2 urllib2/urlparse internals throughout. A proper Py3 port of
+# web.py is out of scope here. The slug also pointed at the now-deprecated
+# upstream repo, so the feature is moot for a personal fork that you update
+# via `git pull` rather than `.alfredworkflow` releases. See claude_docs/.
 UPDATE_SETTINGS = {'github_slug': 'rhydlewis/search-omnifocus'}
-SHOW_UPDATES = True
+SHOW_UPDATES = False
 
 TASK = "t"
 INBOX = "i"
@@ -157,7 +164,7 @@ def parse_args():
                                        '(p)roject, (c)ontext, (f)older, perspecti(v)e, '
                                        'task (n)otes or (r)ecent items?')
     parser.add_argument('-d', '--due', action='store_true', help='show overdue or due items')
-    parser.add_argument('query', type=unicode, nargs=argparse.REMAINDER, help='query string')
+    parser.add_argument('query', type=str, nargs=argparse.REMAINDER, help='query string')
 
     log.debug(workflow.args)
     args = parser.parse_args(workflow.args)
@@ -180,8 +187,14 @@ def find_omnifocus_icons():
 
 def find_omnifocus_db():
     home = os.path.expanduser("~")
+    of4 = "{0}{1}".format(home, OF4_DB_LOCATION)
     db = "{0}{1}".format(home, OF3_DB_LOCATION)
     mas = "{0}{1}".format(home, OF3_MAS_DB_LOCATION)
+
+    # Prefer OmniFocus 4 if present
+    if os.path.isfile(of4):
+        log.debug("Using OmniFocus 4 db at {0}".format(of4))
+        return of4
 
     if not os.path.isfile(db):
         log.debug("OmniFocus db not found at {0}; using {1} instead".format(db, mas))
@@ -218,6 +231,7 @@ def run_query(sql):
 
 
 if __name__ == '__main__':
-    workflow = Workflow(update_settings=UPDATE_SETTINGS)
+    # update_settings deliberately omitted: see SHOW_UPDATES note above.
+    workflow = Workflow()
     log = workflow.logger
     sys.exit(workflow.run(main))
